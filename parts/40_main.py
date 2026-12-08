@@ -153,9 +153,14 @@ class Main(QtWidgets.QMainWindow):
         dv.setSpacing(0)
         head = QtWidgets.QHBoxLayout()
         head.setContentsMargins(36, 12, 24, 4)
-        self.head = QtWidgets.QLabel("")
+        # the document's name is a field: a click in it, the name typed, Enter
+        self.head = QtWidgets.QLineEdit()
         self.head.setObjectName("title")
-        self.head.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        self.head.setPlaceholderText(_("name this document"))
+        self.head.setFocusPolicy(QtCore.Qt.ClickFocus)
+        self.head.returnPressed.connect(self.list.setFocus)
+        self.head.editingFinished.connect(self.title_typed)
+        self.head_doc = None
         head.addWidget(self.head, 1)
         self.more = Clickable("⋯", "more")
         self.more.clicked.connect(self.show_menu)
@@ -181,12 +186,13 @@ class Main(QtWidgets.QMainWindow):
         foot.setContentsMargins(36, 12, 36, 14)
         foot.setSpacing(26)
         self.actions = {}
-        for key, label, fn in (("open", _("open the PDF"), self.open_pdf), ("save", _("save a copy…"), self.save_copy),
+        for key, label, fn in (("open", _("open the PDF"), self.open_pdf), ("save", _("save a copy…"), self.save_copy), ("light", _("lighter copy…"), self.save_light),
                                ("copy", _("copy the text"), self.copy_text), ("text", _("text"), self.toggle_text)):
             c = Clickable(label, "action")
             c.clicked.connect(fn)
             foot.addWidget(c)
             self.actions[key] = c
+        self.actions["light"].setToolTip(_("A smaller PDF, to send by e-mail: the same pages and the same text, lighter pictures."))
         foot.addStretch(1)
         dv.addLayout(foot)
         self.stack.addWidget(self.doc_view)
@@ -273,6 +279,8 @@ class Main(QtWidgets.QMainWindow):
             QFrame#sep {{ background: {rl}; }}
             QLineEdit#find {{ border: none; border-bottom: 1px solid {rl}; padding: 14px 22px; }}
             QLineEdit#name {{ border: none; border-bottom: 1px solid {rl}; padding: 8px 0; font-size: {s + 3}pt; }}
+            QLineEdit#title {{ border: none; border-bottom: 1px solid {rl}; padding: 4px 0; margin-right: 14px; font-size: {s + 3}pt; selection-background-color: {accent}; selection-color: {on_accent}; }}
+            QLineEdit#title:hover, QLineEdit#title:focus {{ border-bottom: 1px solid {fg}; }}
             QListWidget#rows {{ background: {bg}; border: none; outline: none; padding: 6px 0; }}
             QTextEdit {{ background: {bg}; color: {fg}; border: none; font-size: {s + 2}pt; selection-background-color: {accent}; selection-color: {on_accent}; }}
             QScrollArea {{ border: none; }}
@@ -307,6 +315,8 @@ class Main(QtWidgets.QMainWindow):
             QFrame#sep {{ background: {bg}; }}
             QLineEdit#find {{ background: {tile}; border: none; border-radius: 10px; margin: 3px 8px; padding: 10px 14px; }}
             QLineEdit#name {{ background: {tile}; border: none; border-radius: 10px; padding: 8px 14px; }}
+            QLineEdit#title, QLineEdit#title:hover, QLineEdit#title:focus {{ background: {tile}; border: none; border-radius: 10px; padding: 6px 14px; }}
+            QLineEdit#title:hover, QLineEdit#title:focus {{ background: {press}; }}
             QMenu {{ background: {tile}; border: none; padding: 6px; }}
             QMenu::item {{ padding: 8px 18px; border-radius: 8px; }}
             QMenu::separator {{ height: 1px; background: {press}; margin: 4px 8px; }}
@@ -681,7 +691,12 @@ class Main(QtWidgets.QMainWindow):
         self.show_body(d)
 
     def show_doc_head(self, d):
-        self.head.setText(self.doc_title(d))
+        if self.head_doc != d["id"]:
+            self.title_typed()                       # a name being typed belongs to the document it was typed for
+            self.head_doc = d["id"]
+        if not (self.head.hasFocus() and self.head.isModified()):      # nothing is typed over
+            self.head.setText(d.get("name") or "")
+            self.head.setCursorPosition(0)
         n = Store.page_count(d)
         parts = [when_label(d["created"]), _("1 page") if n == 1 else _("%1 pages", n)]
         if d.get("folder"):
@@ -792,23 +807,42 @@ class Main(QtWidgets.QMainWindow):
             return last
         return QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.DocumentsLocation) or os.path.expanduser("~")
 
-    def save_copy(self, docs=None):
+    def save_copy(self, docs=None, light=False):
         docs = [d for d in (docs or ([self.store.get(self.current)] if self.current else [])) if d]
         if not docs:
             return
+        name = (lambda d: file_name_of(d)[:-4] + " (" + _("lighter") + ").pdf") if light else file_name_of
+        write = self.write_light if light else shutil.copyfile
         if len(docs) == 1:
-            path, _f = QtWidgets.QFileDialog.getSaveFileName(self, _("save a copy…"), os.path.join(self.documents_dir(), file_name_of(docs[0])), "PDF (*.pdf)")
+            path, _f = QtWidgets.QFileDialog.getSaveFileName(self, _("lighter copy…") if light else _("save a copy…"), os.path.join(self.documents_dir(), name(docs[0])), "PDF (*.pdf)")
             if not path:
                 return
             self.cfg["save_dir"] = os.path.dirname(path)
-            self.the_pdf(docs[0], lambda p: shutil.copyfile(p, path))
+            self.the_pdf(docs[0], lambda p: write(p, path))
         else:
             folder = QtWidgets.QFileDialog.getExistingDirectory(self, _("save the copies in…"), self.documents_dir())
             if not folder:
                 return
             self.cfg["save_dir"] = folder
             for d in docs:
-                self.the_pdf(d, lambda p, d=d: shutil.copyfile(p, os.path.join(folder, file_name_of(d))))
+                self.the_pdf(d, lambda p, d=d: write(p, os.path.join(folder, name(d))))
+
+    def save_light(self, docs=None):
+        self.save_copy(docs, light=True)
+
+    def write_light(self, pdf, path):
+        """The lighter copy is made off this thread (a long document takes seconds), and its
+        weight is said: before → after."""
+        self.flash(_("making it lighter…"), 60000)
+
+        def done(sizes):
+            if sizes is None:
+                self.flash(_("this PDF cannot be made lighter"), 6000)
+            elif sizes[1] > 0.9 * sizes[0]:
+                self.flash(_("already as light as it gets"), 6000)
+            else:
+                self.flash(size_label(sizes[0]) + " → " + size_label(sizes[1]), 8000)
+        self.run(lambda say: lighter_pdf(pdf, path), done, lambda m: self.flash(_("this PDF cannot be made lighter"), 6000))
 
     def save_images(self, docs):
         folder = QtWidgets.QFileDialog.getExistingDirectory(self, _("save the pages as pictures in…"), self.documents_dir())
@@ -849,14 +883,16 @@ class Main(QtWidgets.QMainWindow):
         QtWidgets.QApplication.clipboard().setText(self.text_of(docs))
         self.flash(_("text copied"))
 
-    def flash(self, text):
+    def flash(self, text, ms=2500):
         elide(self.status, text)
-        QtCore.QTimer.singleShot(2500, self.update_status)
+        self.flashed = getattr(self, "flashed", 0) + 1           # a later word is not wiped by an earlier one's end
+        QtCore.QTimer.singleShot(ms, lambda n=self.flashed: n == self.flashed and self.update_status())
 
     def doc_menu(self, m, docs):
         one = docs[0] if len(docs) == 1 else None
         m.addAction(_("open the PDF"), lambda: self.open_pdf(docs))
         m.addAction(_("save a copy…"), lambda: self.save_copy(docs))
+        m.addAction(_("lighter copy…"), lambda: self.save_light(docs))
         m.addAction(_("save the pages as pictures…"), lambda: self.save_images(docs))
         m.addAction(_("copy the text"), lambda: self.copy_text(docs))
         m.addSeparator()
@@ -899,11 +935,24 @@ class Main(QtWidgets.QMainWindow):
             self.rename_doc(d)
 
     def rename_doc(self, d):
-        name, ok = QtWidgets.QInputDialog.getText(self, "reader's scanner", _("name (empty: the date alone)"), text=d.get("name") or "")
-        if not ok:
+        """The menu and F2 lead to the same place as a click on the name: the field, ready."""
+        if self.current != d["id"] or self.stack.currentWidget() is not self.doc_view:
+            self.open_doc(d["id"])
+        self.head.setFocus()
+        self.head.selectAll()
+
+    def title_typed(self):
+        """Enter, or a click elsewhere: the document bears what the field says (empty: its date alone)."""
+        d = self.store.get(self.head_doc) if self.head_doc else None
+        if d is None or not self.head.isModified():
             return
-        self.store.rename(d["id"], name.strip())
-        self.sync()
+        self.head.setModified(False)
+        name = self.head.text().strip()
+        self.head.setText(name)
+        self.head.setCursorPosition(0)
+        if name != (d.get("name") or ""):
+            self.store.rename(d["id"], name)
+            self.sync()
 
     def move_docs(self, docs, folder):
         if folder is None:
@@ -1307,6 +1356,10 @@ class Main(QtWidgets.QMainWindow):
     def escape(self):
         if self.scanning:
             self.cancel_scan()
+        elif self.head.hasFocus():                   # the name as it was
+            d = self.store.get(self.head_doc) if self.head_doc else None
+            self.head.setText((d or {}).get("name") or "")
+            self.list.setFocus()
         elif self.find.text():
             self.find.clear()
         elif self.stack.currentWidget() is self.review:
@@ -1462,6 +1515,7 @@ class Main(QtWidgets.QMainWindow):
         self.quitting = True
         if self.scanning:
             self.cancel_scan()
+        self.title_typed()
         save_config(self.cfg)
         self.hide()
         self.deadline = time.time() + 180
@@ -1553,6 +1607,13 @@ def self_test(report):
             check("and its pages shown", len(made) == 1 and Image.open(made[0]).size[0] in range(820, 835), str(made))
         except Exception as e:
             check("and its pages shown", False, str(e))
+        try:
+            light = os.path.join(tmp, "light.pdf")
+            sizes = lighter_pdf(pdf, light)
+            made = pdf_pictures(light, os.path.join(tmp, "render-light"), "p", 100)
+            check("a lighter copy of it is made, and shown", bool(sizes) and sizes[1] < sizes[0] / 2 and len(made) == 1 and Image.open(made[0]).size[0] in range(820, 835), str(sizes))
+        except Exception as e:
+            check("a lighter copy of it is made, and shown", False, str(e))
         if getattr(sys, "frozen", False) or os.environ.get("READERS_SCANNER_NEEDS_ZEROCONF"):
             try:
                 import zeroconf

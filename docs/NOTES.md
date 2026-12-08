@@ -359,3 +359,32 @@ again » and the choice between two sat in the settings.
   `found_again` took the ways of both for one scanner. It now takes one of them; the list shows
   them on two lines, told apart by their UUID and named with their address.
 
+## 1.4.0 (2026-12-08): the name is a field, a lighter copy to send
+
+Asked by the user: naming or renaming a document just scanned « should be much easier and more
+intuitive (a click on the title, for instance) », and « reduce the size of the PDF » of a
+document, to send it attached.
+
+- **The document's name is a `QLineEdit`** (`Main.head`, `QLineEdit#title`), underlined like the
+  name field of the filing screen (a card in the colour themes): a click, the name typed, Enter
+  or a click elsewhere (`title_typed`); Escape puts the name back. Unnamed, it reads « name this
+  document » and the date stays on the line below. F2 and « rename… » lead to the same field,
+  the name selected; the dialog is gone. The field takes the keyboard by a click only, so
+  Delete and the other shortcuts keep their meaning while a document is merely shown.
+  `show_doc_head` never writes over a name being typed (a sync or the end of the reading redraw
+  that line), and a name typed for one document goes to it when another is opened (`head_doc`).
+- **`lighter_pdf`** rewrites the PDF's pictures and nothing else: every JPEG picture brought to
+  1754 points on its long side (an A4 at 150 dpi) at quality 50, the objects carried over as
+  they are, so the sheet's size and the text under the pages do not move. Measured: three colour
+  A4 pages at 300 dpi 5.8 MB → 0.86 MB in 0.33 s, small print still read; a page from
+  Tesseract's own PDF writer (what the phone makes) 1.9 MB → 0.29 MB, the same text out of
+  pdftotext, Ghostscript silent on both. It reads a PDF with a plain cross-reference table and
+  pictures in JPEG, which is how this app, the phone's own writer and Tesseract write them;
+  anything else returns None and the window says « this PDF cannot be made lighter ». A picture
+  that would not lose a tenth is left alone, and a copy that gains nothing is said to be « already
+  as light as it gets ».
+- « lighter copy… » sits in the document's foot and in the menu of one or several documents;
+  the file is proposed as `<name> (lighter).pdf` and the status line says both weights for
+  eight seconds. `flash` no longer lets an earlier word's end wipe a later one.
+- The app's `--self-test` makes a lighter copy and shows it, so the Windows and macOS builds
+  prove it too.

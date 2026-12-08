@@ -238,6 +238,109 @@ def plain_pdf(pages, out, title=""):
     return write_pdf(pages, out, title)
 
 
+LIGHT_SIDE, LIGHT_QUALITY = 1754, 50      # an A4 sheet at 150 dots per inch
+
+
+def lighter_pdf(src, out, side=LIGHT_SIDE, quality=LIGHT_QUALITY):
+    """A copy of a PDF light enough to be sent: the same pages at the same size, the same text
+    under them, and each page's picture at half a scan's resolution, compressed harder. Only the
+    pictures are rewritten, everything else is carried over as it is. Returns the two sizes
+    (before, after), or None for a PDF not made as ours and the phone's are (then nothing is
+    written)."""
+    import io
+    with open(src, "rb") as f:
+        data = f.read()
+    marks = list(re.finditer(rb"startxref\s+(\d+)", data))
+    if not marks:
+        return None
+    table = int(marks[-1].group(1))
+    trailer_at = data.find(b"trailer", table)
+    if data[table:table + 4] != b"xref" or trailer_at < 0:
+        return None
+    trailer = data[trailer_at:marks[-1].start()]
+    root, info = re.search(rb"/Root\s+(\d+)\s+0\s+R", trailer), re.search(rb"/Info\s+(\d+)\s+0\s+R", trailer)
+    if not root or b"/Prev" in trailer or b"/Encrypt" in trailer:
+        return None
+    words, offsets, i = data[table + 4:trailer_at].split(), {}, 0
+    try:
+        while i < len(words):
+            first, count = int(words[i]), int(words[i + 1])
+            i += 2
+            for n in range(first, first + count):
+                if words[i + 2] == b"n":
+                    offsets[n] = int(words[i])
+                i += 3
+    except (ValueError, IndexError):
+        return None
+    order = sorted(offsets.items(), key=lambda kv: kv[1])
+    objs = {}
+    for (n, start), end in zip(order, [o for _n, o in order[1:]] + [table]):
+        body = data[start:end]
+        head = re.match(rb"\s*%d\s+0\s+obj" % n, body)
+        cut = body.rfind(b"endobj")
+        if not head or cut < 0:
+            return None
+        objs[n] = body[head.end():cut].strip(b"\r\n")
+
+    def number(ref):               # a length written in the picture's description, or in an object of its own
+        try:
+            return int(objs[int(ref.split()[0])].strip()) if b"R" in ref else int(ref)
+        except (KeyError, ValueError):
+            return None
+
+    for n, body in objs.items():
+        at = re.search(rb">>\s*stream\r?\n", body)
+        if not at:
+            continue
+        about = body[:at.start() + 2]
+        length = re.search(rb"/Length\s+(\d+(?:\s+0\s+R)?)", about)
+        if (not re.search(rb"/Subtype\s*/Image", about) or not re.search(rb"/Filter\s*(?:\[\s*)?/DCTDecode\s*(?:\]|/|>|\s)", about)
+                or b"/SMask" in about or not length or number(length.group(1)) is None):
+            continue
+        jpeg = body[at.end():at.end() + number(length.group(1))]
+        try:
+            img = Image.open(io.BytesIO(jpeg))
+            if img.mode not in ("L", "RGB"):
+                continue
+            w, h = img.size
+            k = side / max(w, h)
+            if k < 1:
+                img.draft(img.mode, (int(w * k) * 2, int(h * k) * 2))       # the decoder halves by itself what it can
+                img = img.resize((max(1, round(w * k)), max(1, round(h * k))), Image.LANCZOS)
+            buf = io.BytesIO()
+            img.save(buf, "JPEG", quality=quality, optimize=True)
+        except Exception:
+            continue
+        if buf.tell() > 0.9 * len(jpeg):       # already light: left alone
+            continue
+        for key, value in ((rb"/Width", img.size[0]), (rb"/Height", img.size[1])):
+            about = re.sub(key + rb"\s+\d+", key + b" %d" % value, about, count=1)
+        about = about.replace(length.group(0), b"/Length %d" % buf.tell(), 1)
+        objs[n] = about + b"\nstream\n" + buf.getvalue() + b"\nendstream"
+    with open(out + ".tmp", "wb") as f:
+        f.write(data[:data.find(b"\n", 0, 20) + 1] if data.startswith(b"%PDF-") else b"%PDF-1.5\n")
+        f.write(b"%\xe2\xe3\xcf\xd3\n")
+        size, where = max(objs) + 1, {}
+        for n in sorted(objs):
+            where[n] = f.tell()
+            f.write(b"%d 0 obj\n" % n + objs[n] + b"\nendobj\n")
+        xref = f.tell()
+        f.write(b"xref\n0 %d\n" % size)
+        for n in range(size):
+            f.write(b"%010d 00000 n \n" % where[n] if n in where else b"0000000000 65535 f \n")
+        f.write(b"trailer\n<< /Size %d /Root %d 0 R" % (size, int(root.group(1))) + (b" /Info %d 0 R" % int(info.group(1)) if info else b"")
+                + b" >>\nstartxref\n%d\n%%%%EOF\n" % xref)
+    replace(out + ".tmp", out)
+    return len(data), os.path.getsize(out)
+
+
+def size_label(n):
+    """A file's weight, as one says it: 850 kB, 4.9 MB."""
+    if n < 1e6:
+        return f"{max(1, round(n / 1e3))} " + _("kB")
+    return f"{n / 1e6:.1f}".replace(".", "," if _LANG in _TR else ".") + " " + _("MB")
+
+
 def reading_copy(page, look, out):
     """The page as the reader wants it: grey, the paper evened out to white. Commas and dots get
     lost on a raw scan (measured: « TVA 8,1 % : 7,97 » read « TVA 81% :797 »); on this copy they

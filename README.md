@@ -41,8 +41,13 @@ no account with the app, nothing leaves your computer except to your own WebDAV 
   for the file manager and every other program; the phone's scans come down into it by
   themselves. Another folder, or none, in the settings (Windows and macOS: none until you give
   one). The app writes that folder and does not read it: rename, move and delete in the app.
+- **The name is a field**: a click on a document's name at the top, the new name typed, Enter
+  (Escape leaves it as it was; emptied, the document goes by its date).
+- **A lighter copy to send**: « lighter copy… » saves a PDF several times smaller for an e-mail,
+  the same pages and the same text under them, and says both weights (5.8 MB → 0.9 MB for three
+  colour pages).
 - **Pictures and PDFs too**: drop them on the window or Ctrl+O; they are read and filed like a scan.
-- Ctrl+F finds in names and text; F2 renames; Delete deletes; F5 syncs; Ctrl+T moves to the next
+- Ctrl+F finds in names and text; F2 goes to the name; Delete deletes; F5 syncs; Ctrl+T moves to the next
   colour theme (black on white, white on black, then the Plume keyboard's palettes: lavender, sage,
   nordic, terracotta, coquette, activist, sultry, nature); Ctrl+= and Ctrl+- change the size;
   Ctrl+, opens the settings.

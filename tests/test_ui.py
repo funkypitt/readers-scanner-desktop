@@ -232,14 +232,25 @@ w.find.setText("loyer"); settle(200)
 check("search finds the text of a page, in any folder", [r[1] for r in rows(w)] == ["Contrat de bail"] and "Loyer mensuel" in rows(w)[0][2], str(rows(w)))
 shot(w, "08-search")
 w.find.clear(); settle(100)
-answers["text"] = ["Bail 2026"]
-w.rename_doc(w.store.get(doc2))
-check("rename", w.store.get(doc2)["name"] == "Bail 2026" and w.store.get(doc2)["named"])
-answers["text"] = [""]
-w.rename_doc(w.store.get(doc2))
-check("an emptied name leaves the date alone", w.store.get(doc2)["name"] is None and not w.store.get(doc2)["named"] and w.doc_title(w.store.get(doc2)) == rs.when_label(w.store.get(doc2)["created"]), str(w.store.get(doc2)["name"]))
-answers["text"] = ["Contrat de bail"]
-w.rename_doc(w.store.get(doc2))
+# the name is the field at the top of the document: a click in it, the name typed, Enter
+w.open_doc(doc2); w.list.setFocus(); settle(100)
+check("the name of a document is a field, and it does not take the keyboard by itself", isinstance(w.head, QtWidgets.QLineEdit) and not w.head.hasFocus() and w.head.text() == w.store.get(doc2)["name"])
+click(w.head); w.head.selectAll(); QtTest.QTest.keyClicks(w.head, "Bail 2026"); QtTest.QTest.keyClick(w.head, QtCore.Qt.Key_Return); settle(100)
+check("rename: a click on the name, the new one typed, Enter", w.store.get(doc2)["name"] == "Bail 2026" and w.store.get(doc2)["named"] and not w.head.hasFocus()
+      and w.head.text() == "Bail 2026", str(w.store.get(doc2)["name"]))
+click(w.head); w.head.selectAll(); QtTest.QTest.keyClicks(w.head, "Autre chose"); QtTest.QTest.keyClick(w, QtCore.Qt.Key_Escape); settle(100)
+check("Escape: the name as it was", w.store.get(doc2)["name"] == "Bail 2026" and w.head.text() == "Bail 2026" and not w.head.hasFocus(), w.head.text())
+click(w.head); w.head.selectAll(); QtTest.QTest.keyClick(w.head, QtCore.Qt.Key_Delete); QtTest.QTest.keyClick(w.head, QtCore.Qt.Key_Return); settle(100)
+check("an emptied name leaves the date alone, and the field asks for a name", w.store.get(doc2)["name"] is None and not w.store.get(doc2)["named"] and w.store.get(doc2) is not None
+      and w.doc_title(w.store.get(doc2)) == rs.when_label(w.store.get(doc2)["created"]) and w.head.text() == "" and w.head.placeholderText() == _("name this document"), str(w.store.get(doc2)["name"]))
+shot(w, "08b-unnamed")
+click(w.head); QtTest.QTest.keyClicks(w.head, "  Contrat de bail "); w.open_doc(doc1); settle(100)
+check("a name typed, then another document opened: the name went to the one it was typed for", w.store.get(doc2)["name"] == "Contrat de bail"
+      and w.store.get(doc1)["name"] == "Facture d'électricité" and w.head.text() == "Facture d'électricité", f"{w.store.get(doc2)['name']} / {w.head.text()}")
+w.open_doc(doc2); w.rename_current(); settle(100)
+check("F2 and « rename… »: the same field, the name selected", w.head.hasFocus() and w.head.selectedText() == "Contrat de bail")
+shot(w, "08c-renaming")
+QtTest.QTest.keyClick(w, QtCore.Qt.Key_Escape); settle(100)
 w.move_docs([w.store.get(doc1)], "Logement")
 check("move", w.store.get(doc1)["folder"] == "Logement" and w.store.count("Logement") == 3)
 answers["text"] = ["Maison"]
@@ -248,6 +259,19 @@ check("rename a folder: its documents follow", w.store.folder_names() == ["Maiso
 answers["save"] = TMP + "/copie.pdf"
 w.open_doc(doc1); w.save_copy()
 check("save a copy", wait(lambda: os.path.exists(TMP + "/copie.pdf") and os.path.getsize(TMP + "/copie.pdf") > 100_000, 10))
+answers["save"] = TMP + "/legere.pdf"
+click(w.actions["light"])
+words = lambda f: subprocess.run(["pdftotext", "-layout", f, "-"], capture_output=True, text=True).stdout
+sizes = lambda f: subprocess.run(["pdfinfo", f], capture_output=True, text=True).stdout.count("Page size") and [l for l in subprocess.run(["pdfinfo", "-l", "9", f], capture_output=True, text=True).stdout.splitlines() if "size:" in l and "File" not in l]
+check("a lighter copy: a third of the weight at most, and its weight said", wait(lambda: os.path.exists(TMP + "/legere.pdf") and "→" in w.status.text(), 20)
+      and os.path.getsize(TMP + "/legere.pdf") < os.path.getsize(TMP + "/copie.pdf") / 3, f"{os.path.getsize(TMP + '/copie.pdf')} → {os.path.exists(TMP + '/legere.pdf') and os.path.getsize(TMP + '/legere.pdf')} · {w.status.text()}")
+if shutil.which("pdftotext"):
+    check("the lighter copy: the same pages, the same sheet, the same text under them", "Facture" in words(TMP + "/legere.pdf") and words(TMP + "/legere.pdf") == words(TMP + "/copie.pdf")
+          and sizes(TMP + "/legere.pdf") == sizes(TMP + "/copie.pdf") and len(sizes(TMP + "/copie.pdf")) == 2, str(sizes(TMP + "/legere.pdf")))
+shot(w, "08d-lighter")
+answers["save"] = TMP + "/plus-legere.pdf"
+check("a light copy made lighter again: said to be as light as it gets", rs.lighter_pdf(TMP + "/legere.pdf", TMP + "/plus-legere.pdf")[1] > 0.9 * os.path.getsize(TMP + "/legere.pdf")
+      and rs.lighter_pdf(TMP + "/pages/contrat.jpg", TMP + "/rien.pdf") is None and not os.path.exists(TMP + "/rien.pdf"))
 w.open_pdf()
 check("open the PDF: a file with the document's name, for the system's viewer", wait(lambda: len(opened) == 1, 10) and os.path.basename(opened[0]) == rs.file_name_of(w.store.get(doc1)) and os.path.exists(opened[0]), str(opened))
 answers["dir"] = TMP + "/images"; os.makedirs(TMP + "/images")
@@ -311,7 +335,7 @@ check("from files, without NAPS2: a picture and a two-page PDF → three pages",
 QtTest.QTest.keyClick(w.review.name, QtCore.Qt.Key_Return)
 doc4 = w.current
 check("filed and read like a scan; nobody named it: its date", wait(lambda: w.store.get(doc4)["ocr"] == rs.DONE, 90) and w.store.get(doc4)["name"] is None
-      and "Contrat de bail" in w.store.text(doc4)[0] and w.head.text() == rs.when_label(w.store.get(doc4)["created"]), w.head.text())
+      and "Contrat de bail" in w.store.text(doc4)[0] and w.head.text() == "" and rs.when_label(w.store.get(doc4)["created"]) in w.info.text(), w.head.text())
 os.environ["READERS_SCANNER_NAPS2"] = f"{PY} {HERE}/fake_naps2.py"
 scanner(glass="facture-1.jpg")
 w.message_action("again")
