@@ -443,7 +443,7 @@ class Reader:
             folder, langs = None, []
             if self.exe():
                 try:
-                    out = subprocess.run([self.exe(), "--list-langs"], capture_output=True, text=True, timeout=20, env=self.env(), **quiet())
+                    out = subprocess.run([self.exe(), "--list-langs"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, env=self.env(), **quiet())
                     lines = (out.stdout + out.stderr).splitlines()
                     m = re.search(r'"([^"]+)"', lines[0]) if lines else None
                     folder = m.group(1) if m else None

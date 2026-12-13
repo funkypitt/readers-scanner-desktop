@@ -2372,7 +2372,7 @@ class Reader:
             folder, langs = None, []
             if self.exe():
                 try:
-                    out = subprocess.run([self.exe(), "--list-langs"], capture_output=True, text=True, timeout=20, env=self.env(), **quiet())
+                    out = subprocess.run([self.exe(), "--list-langs"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, env=self.env(), **quiet())
                     lines = (out.stdout + out.stderr).splitlines()
                     m = re.search(r'"([^"]+)"', lines[0]) if lines else None
                     folder = m.group(1) if m else None
@@ -5310,11 +5310,23 @@ class Main(QtWidgets.QMainWindow):
         os.makedirs(folder, exist_ok=True)
         for f in os.listdir(folder):
             p = os.path.join(folder, f)
-            if time.time() - os.path.getmtime(p) > 86400:
-                remove(p)
+            try:
+                if time.time() - os.path.getmtime(p) > 86400:
+                    remove(p)
+            except OSError:
+                pass
         out = os.path.join(folder, file_name_of(d))
-        shutil.copyfile(pdf, out)
-        return out
+        try:
+            shutil.copyfile(pdf, out)
+            return out
+        except OSError:
+            stem, ext = os.path.splitext(out)
+            alt = f"{stem}-{os.getpid()}-{int(time.time())}{ext}"
+            try:
+                shutil.copyfile(pdf, alt)
+                return alt
+            except OSError:
+                return pdf
 
     def open_pdf(self, docs=None):
         for d in (docs or ([self.store.get(self.current)] if self.current else [])):
@@ -6167,8 +6179,9 @@ def self_test(report):
         with open(report, "w", encoding="utf-8") as f:
             f.write(out)
     else:
-        sys.stdout.write(out)
-        sys.stdout.flush()
+        if sys.stdout:
+            sys.stdout.write(out)
+            sys.stdout.flush()
     os._exit(1 if bad else 0)
 
 
@@ -6177,7 +6190,8 @@ def unexpected(kind, error, trace):
     (Left alone, PyQt ends the whole program on the spot, scan in hand.)"""
     import traceback
     words = "".join(traceback.format_exception(kind, error, trace))
-    sys.stderr.write(words)
+    if sys.stderr:
+        sys.stderr.write(words)
     try:
         os.makedirs(DATA_DIR, exist_ok=True)
         with open(os.path.join(DATA_DIR, "errors.log"), "a", encoding="utf-8") as f:
